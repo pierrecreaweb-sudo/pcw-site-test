@@ -258,6 +258,7 @@
         <div class="side__foot">
           <a href="${siteUrl}" target="_blank" rel="noopener">Voir mon site ↗</a>
           <a href="../aide.html" target="_blank" rel="noopener">Aide et contact ↗</a>
+          <button type="button" data-action="tour-start">Revoir le tutoriel</button>
           ${window.PCW_I18N ? window.PCW_I18N.switcherHtml("langsw--side") : ""}
           <button type="button" data-action="sign-out">Se déconnecter</button>
         </div>
@@ -416,6 +417,99 @@
     return { count: inWeek.length, hours: booked / 60, fill: avail ? Math.min(100, Math.round((booked / avail) * 100)) : 0 };
   }
 
+  // ============================================ tutoriel pour les nouveaux coachs ===
+  // Visite guidée au premier lancement (carte flottante, sans bloquer la page) + liste « Premiers pas » sur l'Accueil.
+  // Les états sont gardés sur l'appareil (localStorage) : aucune donnée de plus en base.
+  const TOUR_STEPS = [
+    { view: "dashboard", nav: "dashboard", title: "Bienvenue dans votre espace coach", text: "Une minute pour découvrir l'essentiel. Vous pouvez quitter à tout moment et revenir avec « Revoir le tutoriel »." },
+    { view: "dashboard", nav: "dashboard", title: "L'Accueil : votre journée en un coup d'œil", text: "Séances du jour, demandes à valider, chiffres du mois. C'est la première page à ouvrir chaque matin." },
+    { view: "semaine", nav: "semaine", title: "Préparer ma semaine", text: "Un pourcentage d'avancement : ce qui est déjà vérifié automatiquement, et ce qu'il vous reste à préparer." },
+    { view: "reservations", nav: "reservations", title: "Réservations", text: "Quand un élève réserve, vous êtes prévenu. Validez ou refusez en un geste : l'élève reçoit un message." },
+    { view: "agenda", nav: "agenda", title: "Agenda et disponibilités", text: "Votre semaine en clair. Définissez vos horaires types : les élèves ne voient que les créneaux libres." },
+    { view: "joueurs", nav: "joueurs", title: "Vos joueurs", text: "Une fiche par élève : historique, notes, progression, objectifs. Tout reste au même endroit." },
+    { view: "prestations", nav: "prestations", title: "Vos cours, vos lieux, vos tarifs", text: "Individuel, duo, collectif : créez vos prestations et vos lieux. Elles apparaissent sur votre site." },
+    { view: "mon-site", nav: "mon-site", title: "Votre site : photos et palmarès", text: "Ajoutez vos photos, votre présentation et votre palmarès. Les changements sont en ligne dès l'enregistrement." },
+    { view: "partager", nav: "partager", title: "Partager votre page", text: "Lien, QR code, texte prêt pour Instagram ou WhatsApp : annoncez votre site à vos élèves." },
+    { view: "dashboard", nav: "dashboard", title: "Installer l'appli sur votre téléphone", text: "iPhone : ouvrez cette page dans Safari, touchez Partager puis « Sur l'écran d'accueil ». Android : dans Chrome, menu ⋮ puis « Installer l'application ». Acceptez les notifications pour être prévenu des demandes." },
+    { view: "dashboard", nav: "dashboard", title: "C'est parti !", text: "Votre liste « Premiers pas » est sur l'Accueil : elle se coche toute seule au fil de votre configuration. Le guide complet est dans « Aide et contact »." },
+  ];
+  const tourKey = () => "pcw-tour-" + (S.coach ? S.coach.id : "");
+  function tourFlag() { try { return localStorage.getItem(tourKey()); } catch { return "x"; } }
+  function tourSetFlag(v) { try { localStorage.setItem(tourKey(), v); } catch { /* ignore */ } }
+  function tourClear() { document.querySelectorAll(".tour-hl").forEach((e) => e.classList.remove("tour-hl")); }
+  function tourMark() {
+    tourClear();
+    const st = S.tour && TOUR_STEPS[S.tour.i];
+    if (st) document.querySelectorAll(`[data-navkey="${st.nav}"]`).forEach((e) => { if (e.offsetParent !== null) e.classList.add("tour-hl"); });
+  }
+  function tourEnd(flag) {
+    const el = document.getElementById("tour");
+    if (el) el.remove();
+    tourClear();
+    S.tour = null;
+    if (flag) tourSetFlag(flag);
+  }
+  function tourShow(i) {
+    const st = TOUR_STEPS[i];
+    if (!st || !S.coach) return tourEnd("done");
+    S.tour = { i };
+    if (currentView() !== st.view) location.hash = "#" + st.view;
+    let el = document.getElementById("tour");
+    if (!el) { el = document.createElement("section"); el.id = "tour"; el.className = "tour"; el.setAttribute("role", "dialog"); el.setAttribute("aria-label", "Tutoriel"); document.body.appendChild(el); }
+    const last = i === TOUR_STEPS.length - 1;
+    el.innerHTML = `<div class="tour__top"><span class="tour__count">Étape ${i + 1} sur ${TOUR_STEPS.length}</span>
+      <button type="button" class="tour__x" data-action="tour-skip" aria-label="Fermer le tutoriel">${icon("x")}</button></div>
+      <h2>${st.title}</h2><p>${st.text}</p>
+      <div class="tour__dots" aria-hidden="true">${TOUR_STEPS.map((_, k) => `<i class="${k === i ? "on" : k < i ? "past" : ""}"></i>`).join("")}</div>
+      <div class="tour__btns">${i > 0 ? `<button type="button" class="btn btn--sm" data-action="tour-prev">Précédent</button>` : `<button type="button" class="btn btn--sm" data-action="tour-skip">Passer</button>`}
+      <button type="button" class="btn btn--sm btn--primary" data-action="tour-next">${last ? "Terminer" : "Suivant"}</button></div>`;
+    setTimeout(tourMark, 150);
+  }
+  function tourStart() { closeDrawer(); tourShow(0); }
+  function tourAuto() {
+    if (!S.coach || !S.user || inConsole() || S.tour) return;
+    if (S.api.mode === "demo" && !/[?&]tour=1/.test(location.search)) return;
+    if (tourFlag()) return;
+    const age = S.coach.created_at ? (Date.now() - new Date(S.coach.created_at).getTime()) / 864e5 : 0;
+    if (age > 60) return; // coachs déjà installés : pas de visite imposée
+    tourStart();
+  }
+  window.addEventListener("hashchange", () => { if (S.tour) setTimeout(tourMark, 250); });
+
+  // « Premiers pas » : liste qui se coche d'après la configuration réelle.
+  const fsKey = () => "pcw-fs-" + (S.coach ? S.coach.id : "");
+  function fsState() { try { return JSON.parse(localStorage.getItem(fsKey()) || "{}") || {}; } catch { return {}; } }
+  function fsSave(o) { try { localStorage.setItem(fsKey(), JSON.stringify(o)); } catch { /* ignore */ } }
+  const fsOn = () => S.api.mode !== "demo" || /[?&]tour=1/.test(location.search);
+  function fsItems() {
+    const st = fsState(), th = (S.site && S.site.theme) || {};
+    return [
+      { key: "svc", done: S.services.length > 0, label: "Créer mes cours", sub: "Prestations, durées et tarifs", href: "#prestations" },
+      { key: "loc", done: S.locations.length > 0, label: "Renseigner mon lieu", sub: "Club, adresse, itinéraire", href: "#prestations" },
+      { key: "hours", done: S.rules.length > 0, label: "Définir mes horaires", sub: "Disponibilités de la semaine type", href: "#agenda" },
+      { key: "photo", done: Boolean(th.hero_image || th.portrait_image), label: "Ajouter mes photos et mon palmarès", sub: "Page « Mon site »", href: "#mon-site" },
+      { key: "test", done: S.bookings.length > 0, label: "Faire une réservation test", sub: "Réservez sur votre site comme un élève", href: "#partager" },
+      { key: "share", done: Boolean(st.share), manual: true, label: "Partager mon lien à mes élèves", sub: "Instagram, WhatsApp, QR code", href: "" },
+      { key: "install", done: Boolean(st.install), manual: true, label: "Installer l'appli et activer les notifications", sub: "Sur l'écran d'accueil de votre téléphone", href: "" },
+    ];
+  }
+  function fsCard() {
+    if (!S.coach || !fsOn()) return "";
+    const st = fsState(), items = fsItems(), n = items.filter((i) => i.done).length, pct = Math.round(n / items.length * 100);
+    if (st.hidden || (pct === 100 && st.seen100)) return "";
+    if (pct === 100) { st.seen100 = true; fsSave(st); }
+    const row = (i) => {
+      const tag = i.manual ? "button" : "a";
+      const attrs = i.manual ? `type="button" data-action="fs-toggle" data-key="${i.key}" role="checkbox" aria-checked="${i.done}"` : `href="${i.href}"`;
+      return `<${tag} class="wp-row${i.done ? " is-done" : ""}${i.manual ? " wp-row--btn" : ""}" ${attrs} style="text-decoration:none;color:inherit">${wpCheck(i.done)}<span class="wp-row__main"><b>${i.label}</b><small>${i.sub}</small></span></${tag}>`;
+    };
+    return `<section class="card fs-card"><div class="fs-head">${wpRing(pct, 64)}<div><h2>${pct === 100 ? "Votre espace est prêt" : "Premiers pas"}</h2>
+      <p class="muted">${n} sur ${items.length} étapes terminées${pct === 100 ? " : bravo !" : ""}</p></div></div>
+      <div class="wp-rows">${items.map(row).join("")}</div>
+      <div class="btn-row" style="margin-top:10px"><button type="button" class="btn btn--sm" data-action="tour-start">Revoir le tutoriel</button>
+      <button type="button" class="btn btn--sm" data-action="fs-hide">Masquer cette liste</button></div></section>`;
+  }
+
   function viewDashboard() {
     const t = todayYmd();
     const now = new Date();
@@ -443,6 +537,7 @@
       </div>
       <div class="grid grid--main">
         <div class="grid">
+          ${fsCard()}
           ${pending.length ? `<section class="card"><h2>À valider <small>${pending.length}</small></h2><div class="rows">${pending.slice(0, 5).map((b) => `
             <div class="row" style="cursor:default;grid-template-columns:64px 4px minmax(0,1fr)">
               <span class="row__time">${hm(b.starts_at)}<small>${esc(P.fmtDate(b.starts_at, tz(), "short"))}</small></span>
@@ -3869,8 +3964,15 @@
         ${S.isAdmin && S.api.mode !== "demo" ? `<span class="sheet-menu__group">Plateforme PCW</span><a href="#pcw" data-navkey="console">${icon("left")} Retour à la console PCW</a>` : ""}
         <a href="../index.html?c=${encodeURIComponent(S.coach.slug)}" target="_blank" rel="noopener">${icon("ext")} Voir mon site</a>
         <a href="../aide.html" target="_blank" rel="noopener">${icon("ext")} Aide et contact</a>
+        <button type="button" data-action="tour-start">${icon("check")} Revoir le tutoriel</button>
         <button type="button" data-action="sign-out">${icon("out")} Se déconnecter</button></div>`,
     }); paintNav(); },
+    "tour-start": () => tourStart(),
+    "tour-next": () => { const i = S.tour ? S.tour.i : 0; if (i >= TOUR_STEPS.length - 1) { tourEnd("done"); toast("Tutoriel terminé"); } else tourShow(i + 1); },
+    "tour-prev": () => { const i = S.tour ? S.tour.i : 0; if (i > 0) tourShow(i - 1); },
+    "tour-skip": () => tourEnd("skip"),
+    "fs-toggle": (el) => { const st = fsState(); st[el.dataset.key] = !st[el.dataset.key]; fsSave(st); render(); },
+    "fs-hide": () => { const st = fsState(); st.hidden = true; fsSave(st); render(); toast("Liste masquée. Elle reste accessible via « Revoir le tutoriel »."); },
     "new-booking": (el) => newBookingDrawer({ player_id: el.dataset.playerId }),
     "create-booking": (el) => createBookingFromDrawer(el),
     confirm: async (el) => { await patchBooking(el.dataset.id, { status: "confirmed" }, "Réservation validée, le joueur est prévenu"); closeDrawer(); render(); },
@@ -4164,6 +4266,7 @@
       if (evt === "PASSWORD_RECOVERY") { S.recovery = true; S.user = user; render(); }
     });
     await afterSignIn();
+    setTimeout(tourAuto, 700);
     if ("serviceWorker" in navigator && location.protocol === "https:" && S.api.mode !== "demo") {
       navigator.serviceWorker.register("sw.js").catch(() => { /* facultatif */ });
     }

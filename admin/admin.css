@@ -676,3 +676,25 @@ h2 .pill { margin-left: 6px; vertical-align: middle; font-size: 12px; }
 @media (max-width: 860px) { .wp-next { justify-content: center; } }
 .wp-hero .meter, .card > .meter { display: block; }
 .wp-hero .meter { margin-top: 8px; }
+
+/* ---- tutoriel nouveaux coachs ---- */
+.tour { position: fixed; right: 24px; bottom: 24px; width: min(380px, calc(100vw - 24px)); z-index: 70; background: var(--panel, #fff); color: var(--ink, #0e2a52); border: 1px solid var(--line); border-radius: 18px; padding: 16px 18px 14px; box-shadow: 0 18px 50px rgba(8, 20, 45, .28); animation: tourIn .25s ease-out; }
+@keyframes tourIn { from { transform: translateY(12px); opacity: 0; } to { transform: none; opacity: 1; } }
+.tour__top { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
+.tour__count { font-size: 12px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.tour__x { background: none; border: 0; cursor: pointer; padding: 4px; color: var(--muted); display: grid; place-items: center; }
+.tour__x svg { width: 18px; height: 18px; }
+.tour h2 { font-size: 18px; margin: 0 0 6px; line-height: 1.25; }
+.tour p { margin: 0 0 12px; font-size: 14px; line-height: 1.5; color: var(--muted); }
+.tour__dots { display: flex; gap: 5px; margin-bottom: 12px; }
+.tour__dots i { width: 7px; height: 7px; border-radius: 50%; background: var(--line); }
+.tour__dots i.past { background: color-mix(in srgb, var(--accent) 55%, var(--line)); }
+.tour__dots i.on { background: var(--accent); width: 20px; border-radius: 4px; }
+.tour__btns { display: flex; justify-content: space-between; gap: 8px; }
+.tour-hl { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 10px; animation: tourPulse 1.4s ease-in-out infinite; }
+@keyframes tourPulse { 50% { outline-color: transparent; } }
+@media (max-width: 860px) { .tour { right: 12px; left: 12px; width: auto; bottom: 88px; } }
+.fs-card .fs-head { display: flex; align-items: center; gap: 14px; margin-bottom: 8px; }
+.fs-card .fs-head h2 { margin: 0 0 2px; }
+.fs-card .fs-head p { margin: 0; font-size: 13px; }
+.fs-card .wp-row small { display: block; color: var(--muted); font-size: 12.5px; }
