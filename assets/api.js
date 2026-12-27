@@ -178,6 +178,8 @@
       saveSiteContent: async (coachId, patch) => unwrap(await sb.from("site_content").update(patch).eq("coach_id", coachId).select().single()),
       getInvoiceSettings: async (coachId) => unwrap(await sb.from("coach_invoice_settings").select("*").eq("coach_id", coachId).maybeSingle()),
       saveInvoiceSettings: async (coachId, row) => unwrap(await sb.from("coach_invoice_settings").upsert({ ...row, coach_id: coachId, updated_at: new Date().toISOString() }, { onConflict: "coach_id" }).select().single()),
+      getWeekPrep: async (coachId, week) => unwrap(await sb.from("week_prep").select("*").eq("coach_id", coachId).eq("week_start", week).maybeSingle()),
+      saveWeekPrep: async (coachId, week, row) => unwrap(await sb.from("week_prep").upsert({ ...row, coach_id: coachId, week_start: week, updated_at: new Date().toISOString() }, { onConflict: "coach_id,week_start" }).select().single()),
       issueClientInvoice: async (id) => unwrap(await sb.rpc("issue_client_invoice", { p_id: id })),
       list: async (table, coachId, order = "position") => {
         let q = sb.from(table).select("*").eq("coach_id", coachId);
@@ -730,6 +732,14 @@
         Object.assign(sc, clone(patch));
         save();
         return delay(clone(sc));
+      },
+      getWeekPrep: async (coachId, week) => delay(clone((db.week_prep || []).find((x) => x.coach_id === coachId && x.week_start === week) || null)),
+      saveWeekPrep: async (coachId, week, row) => {
+        db.week_prep = db.week_prep || [];
+        let r = db.week_prep.find((x) => x.coach_id === coachId && x.week_start === week);
+        if (!r) { r = { coach_id: coachId, week_start: week }; db.week_prep.push(r); }
+        Object.assign(r, row, { updated_at: new Date().toISOString() }); save();
+        return delay(clone(r));
       },
       getInvoiceSettings: async (coachId) => delay(clone((db.coach_invoice_settings || []).find((x) => x.coach_id === coachId) || null)),
       saveInvoiceSettings: async (coachId, row) => {

@@ -47,6 +47,7 @@
     chart: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
     star: '<path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.9L12 16.9l-5.2 2.8 1-5.9-4.3-4.1 5.9-.8z"/>',
     flag: '<path d="M5 21V4M5 4h12l-2 4 2 4H5"/>',
+    check: '<circle cx="12" cy="12" r="9"/><path d="m8 12.5 2.8 2.8L16 9.5"/>',
     share: '<circle cx="18" cy="5" r="2.5"/><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="19" r="2.5"/><path d="m8.2 10.8 7.6-4.5M8.2 13.2l7.6 4.5"/>',
   };
   const icon = (n) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${I[n]}</svg>`;
@@ -118,6 +119,8 @@
     await reloadCalendar();
     S.allBookings = null;
     await loadBookings();
+    S.wp = {};
+    await wpLoad(wpWeek()).catch(() => null);
   }
   async function loadBookings() {
     const from = new Date(Date.now() - 120 * 864e5).toISOString();
@@ -129,6 +132,7 @@
   // ============================================================= routage ===
   const VIEWS = {
     dashboard: { label: "Accueil", icon: "home", render: viewDashboard },
+    semaine: { label: "Préparer ma semaine", short: "Semaine", icon: "check", render: viewSemaine },
     reservations: { label: "Réservations", icon: "list", render: viewReservations },
     agenda: { label: "Agenda", icon: "cal", render: viewAgenda },
     stages: { label: "Stages", icon: "flag", render: viewStages },
@@ -148,7 +152,7 @@
   // puis la vitrine (site et partage), enfin les réglages.
   const NAV_GROUPS = [
     { title: null, keys: ["dashboard"] },
-    { title: "Au quotidien", keys: ["reservations", "agenda", "stages", "messages", "joueurs"] },
+    { title: "Au quotidien", keys: ["semaine", "reservations", "agenda", "stages", "messages", "joueurs"] },
     { title: "Mon activité", keys: ["statistiques", "avis", "facturer"] },
     { title: "Ma vitrine", keys: ["partager", "mon-site", "prestations"] },
     { title: "Compte", keys: ["factures", "reglages"] },
@@ -456,6 +460,7 @@
           ${S.messages.some((m) => m.status === "new") ? `<section class="card"><h2>Nouveaux messages <small>${S.messages.filter((m) => m.status === "new").length}</small></h2>
             <div class="rows">${S.messages.filter((m) => m.status === "new").slice(0, 3).map(messageRow).join("")}</div>
             <a class="btn btn--sm" href="#messages" style="margin-top:10px">Tous les messages</a></section>` : ""}
+          ${wpMiniCard()}
           <section class="card"><h2>Ce mois-ci</h2><dl class="kv">
             <dt>Séances</dt><dd class="num">${month.filter((b) => b.status !== "cancelled").length}</dd>
             <dt>Annulations</dt><dd class="num">${month.filter((b) => b.status === "cancelled").length}</dd>
@@ -473,6 +478,197 @@
           </section>
         </div>
       </div>`;
+  }
+
+  // ================================================== préparer ma semaine ===
+  // Page dédiée : jauge en %, points vérifiés automatiquement à partir des données du coach,
+  // points à cocher, tâches libres, objectif de séances, élèves à relancer, mémo.
+  // Enregistrement par coach et par semaine (table week_prep) ; copie locale de secours.
+  const WP_MANUAL = [
+    { key: "contenu", label: "Préparer le contenu de mes séances", hint: "Thèmes, exercices, groupes de niveau" },
+    { key: "materiel", label: "Vérifier mon matériel", hint: "Balles, paniers, plots, raquettes de prêt" },
+    { key: "lieux", label: "Confirmer les courts avec mes clubs", hint: "Terrains réservés, accès, horaires", needsLocations: true },
+    { key: "partage", label: "Partager mon lien de réservation", hint: "Story, post ou message à mes élèves" },
+  ];
+  const wpDefaultWeek = () => { const t = todayYmd(); return P.isoWeekday(t) >= 4 ? P.addDays(P.mondayOf(t), 7) : P.mondayOf(t); };
+  const wpWeek = () => S.ui.wpWeek || wpDefaultWeek();
+  const wpKey = (week) => `pcw-wp-${S.coach.id}-${week}`;
+  async function wpLoad(week) {
+    S.wp = S.wp || {};
+    if (S.wp[week]) return S.wp[week];
+    let row = null, local = false;
+    try { row = await S.api.getWeekPrep(S.coach.id, week); } catch { local = true; }
+    if (!row) { try { row = JSON.parse(localStorage.getItem(wpKey(week)) || "null"); } catch { row = null; } }
+    S.wp[week] = { done: {}, tasks: [], target: null, notes: "", ...(row || {}), _local: local };
+    return S.wp[week];
+  }
+  const wpData = (week) => (S.wp && S.wp[week]) || { done: {}, tasks: [], target: null, notes: "" };
+  async function wpSave(week) {
+    const w = S.wp[week];
+    const row = { done: w.done, tasks: w.tasks, target: w.target, notes: w.notes };
+    try { localStorage.setItem(wpKey(week), JSON.stringify(row)); } catch { /* stockage bloqué */ }
+    if (w._local) return;
+    try { await S.api.saveWeekPrep(S.coach.id, week, row); }
+    catch { w._local = true; toast("Enregistré sur cet appareil uniquement"); }
+  }
+  function wpOpenMinutes(week) {
+    let avail = 0;
+    for (let i = 0; i < 7; i++) {
+      for (const r of dayWindows(P.addDays(week, i))) {
+        const [h0, m0] = r.start_time.split(":").map(Number), [h1, m1] = r.end_time.split(":").map(Number);
+        avail += (h1 * 60 + m1) - (h0 * 60 + m0);
+      }
+    }
+    return avail;
+  }
+  function wpLapsed() {
+    const t = todayYmd();
+    return S.players.map((p) => ({ p, st: playerStats(p) }))
+      .filter(({ st }) => st.total > 0 && !st.next && st.last && dayOf(st.last.starts_at) <= P.addDays(t, -21))
+      .sort((a, b) => b.st.last.starts_at.localeCompare(a.st.last.starts_at));
+  }
+  function wpWeekBookings(week) {
+    const end = P.addDays(week, 7);
+    return S.bookings.filter((b) => { const d = dayOf(b.starts_at); return d >= week && d < end && b.status !== "cancelled"; });
+  }
+  function wpAuto(week) {
+    const open = wpOpenMinutes(week);
+    const pending = S.bookings.filter((b) => b.status === "pending" && !isPast(b));
+    const unpaid = S.bookings.filter((b) => isPast(b) && b.payment_status === "unpaid" && (b.status === "completed" || b.status === "confirmed"));
+    const msgs = S.messages.filter((m) => m.status === "new");
+    const noReply = S.reviews.filter((r) => r.status === "published" && !r.reply);
+    const lapsed = wpLapsed();
+    const w = wpData(week);
+    const n = (k, one, many) => `${k} ${k > 1 ? many : one}`;
+    return [
+      { key: "creneaux", label: "Mes créneaux sont ouverts à la réservation", done: open > 0,
+        info: open > 0 ? `${(open / 60).toLocaleString((window.PCW_I18N && PCW_I18N.locale) || "fr-FR", { maximumFractionDigits: 1 })} h ouvertes cette semaine` : "Aucun créneau ouvert cette semaine", href: "#agenda", cta: "Agenda" },
+      { key: "valider", label: "Toutes les demandes sont traitées", done: pending.length === 0,
+        info: pending.length ? n(pending.length, "demande à valider", "demandes à valider") : "Rien en attente", href: "#reservations", filter: "pending", cta: "Réservations" },
+      { key: "encaisser", label: "Mes séances passées sont encaissées", done: unpaid.length === 0,
+        info: unpaid.length ? `${n(unpaid.length, "séance", "séances")} à encaisser (${euros(sum(unpaid, (b) => b.price_cents))})` : "Tout est encaissé", href: "#reservations", filter: "unpaid", cta: "Réservations" },
+      { key: "messages", label: "J'ai répondu à mes messages", done: msgs.length === 0,
+        info: msgs.length ? n(msgs.length, "message non lu", "messages non lus") : "Aucun message non lu", href: "#messages", cta: "Messages" },
+      { key: "avis", label: "J'ai répondu à mes avis", done: noReply.length === 0,
+        info: noReply.length ? n(noReply.length, "avis sans réponse", "avis sans réponse") : "Tous les avis ont une réponse", href: "#avis", cta: "Avis" },
+      { key: "relances", label: "J'ai relancé mes élèves inactifs", done: lapsed.length === 0 || Boolean(w.done.relances), manual: lapsed.length > 0,
+        info: lapsed.length ? `${n(lapsed.length, "élève sans séance prévue", "élèves sans séance prévue")}, dernière séance il y a plus de 3 semaines` : "Aucun élève à relancer" },
+    ];
+  }
+  function wpItems(week) {
+    const w = wpData(week);
+    const auto = wpAuto(week);
+    const manual = WP_MANUAL.filter((m) => !m.needsLocations || S.locations.length).map((m) => ({ ...m, done: Boolean(w.done[m.key]) }));
+    const tasks = (w.tasks || []).map((t) => ({ key: t.id, label: t.label, done: Boolean(t.done), custom: true }));
+    const all = [...auto, ...manual, ...tasks];
+    const done = all.filter((i) => i.done).length;
+    return { auto, manual, tasks, total: all.length, done, pct: all.length ? Math.round((done / all.length) * 100) : 0 };
+  }
+  const wpCheck = (done) => `<span class="wp-box${done ? " is-done" : ""}" aria-hidden="true">${done ? icon("check") : ""}</span>`;
+  const wpTone = (pct) => (pct >= 100 ? "ok" : pct >= 50 ? "mid" : "low");
+  function wpRing(pct, size = 132) {
+    const r = 52, c = 2 * Math.PI * r;
+    return `<svg class="wp-ring wp-ring--${wpTone(pct)}" viewBox="0 0 120 120" width="${size}" height="${size}" role="img" aria-label="${pct} % de la préparation terminée">
+      <circle cx="60" cy="60" r="${r}" class="wp-ring__bg"/><circle cx="60" cy="60" r="${r}" class="wp-ring__fg" stroke-dasharray="${(c * pct / 100).toFixed(1)} ${c.toFixed(1)}" transform="rotate(-90 60 60)"/>
+      <text x="60" y="60" text-anchor="middle" dominant-baseline="central" class="wp-ring__txt">${pct} %</text></svg>`;
+  }
+  function wpRangeLabel(week) {
+    const f = (d) => P.fmtDate(P.zonedToUtc(d, "12:00", tz()), tz(), "short");
+    return `Semaine du ${f(week)} au ${f(P.addDays(week, 6))}`;
+  }
+  function wpMiniCard() {
+    const week = wpWeek(), it = wpItems(week);
+    return `<a class="card wp-mini" href="#semaine" style="text-decoration:none;color:inherit"><span class="kpi__label">Préparer ma semaine</span>
+      <span class="wp-mini__row"><b class="num wp-mini__pct wp-tone--${wpTone(it.pct)}">${it.pct} %</b><span class="muted">${it.done} point${it.done > 1 ? "s" : ""} sur ${it.total}</span></span>
+      <span class="meter wp-meter--${wpTone(it.pct)}" aria-hidden="true"><i style="width:${it.pct}%"></i></span>
+      <span class="muted" style="font-size:13px">${it.pct >= 100 ? "Votre semaine est prête." : `Il reste ${it.total - it.done} point${it.total - it.done > 1 ? "s" : ""} à faire.`}</span></a>`;
+  }
+  function viewSemaine() {
+    const week = wpWeek(), w = wpData(week), it = wpItems(week);
+    const cur = P.mondayOf(todayYmd());
+    const wb = wpWeekBookings(week);
+    const open = wpOpenMinutes(week);
+    const seen = new Set(), uniq = wb.filter((b) => { const k = b.service_id + "|" + b.starts_at; if (seen.has(k)) return false; seen.add(k); return true; });
+    const booked = sum(uniq, minutes);
+    const fill = open ? Math.min(100, Math.round((booked / open) * 100)) : 0;
+    const past4 = S.bookings.filter((b) => { const d = dayOf(b.starts_at); return d >= P.addDays(week, -28) && d < week && b.status !== "cancelled"; }).length;
+    const suggest = Math.max(1, Math.round(past4 / 4));
+    const target = w.target != null ? w.target : null;
+    const lapsed = wpLapsed();
+    const dayNames = ["Lun", "Mar", "Mer", "Jeu", "Ven", "Sam", "Dim"];
+    const days = [0, 1, 2, 3, 4, 5, 6].map((i) => {
+      const d = P.addDays(week, i);
+      const list = wb.filter((b) => dayOf(b.starts_at) === d);
+      let mins = 0;
+      for (const r of dayWindows(d)) { const [h0, m0] = r.start_time.split(":").map(Number), [h1, m1] = r.end_time.split(":").map(Number); mins += (h1 * 60 + m1) - (h0 * 60 + m0); }
+      return `<button type="button" class="wp-day${d === todayYmd() ? " is-today" : ""}${list.length ? " has-sessions" : ""}" data-action="wp-day" data-day="${d}">
+        <span class="wp-day__name">${dayNames[i]}</span><span class="wp-day__num num">${+d.slice(8)}</span>
+        <b class="num">${list.length}</b><span class="wp-day__sub">${list.length > 1 ? "séances" : "séance"}</span>
+        <span class="wp-day__sub">${mins ? `${(mins / 60).toLocaleString((window.PCW_I18N && PCW_I18N.locale) || "fr-FR", { maximumFractionDigits: 1 })} h ouvertes` : "fermé"}</span></button>`;
+    }).join("");
+    const autoRow = (i) => `<div class="wp-row${i.done ? " is-done" : ""}">${wpCheck(i.done)}
+      <span class="wp-row__main"><b>${esc(i.label)}</b><small>${esc(i.info)}</small></span>
+      ${i.manual && !i.done ? `<button type="button" class="btn btn--sm" data-action="wp-toggle" data-key="${i.key}">C'est fait</button>` : ""}
+      ${i.href && !i.done ? `<a class="btn btn--sm" href="${i.href}" ${i.filter ? `data-filter="${i.filter}"` : ""}>${esc(i.cta || "Ouvrir")}</a>` : ""}</div>`;
+    const manualRow = (i) => `<button type="button" class="wp-row wp-row--btn${i.done ? " is-done" : ""}" data-action="wp-toggle" data-key="${i.key}" role="checkbox" aria-checked="${i.done}">${wpCheck(i.done)}
+      <span class="wp-row__main"><b>${esc(i.label)}</b><small>${esc(i.hint)}</small></span></button>`;
+    const taskRow = (i) => `<div class="wp-row${i.done ? " is-done" : ""}"><button type="button" class="wp-row__tick" data-action="wp-task-toggle" data-id="${esc(i.key)}" role="checkbox" aria-checked="${i.done}" aria-label="${esc(i.label)}">${wpCheck(i.done)}</button>
+      <span class="wp-row__main"><b>${esc(i.label)}</b></span>
+      <button type="button" class="icon-btn" data-action="wp-task-del" data-id="${esc(i.key)}" aria-label="Supprimer cette tâche">${icon("x")}</button></div>`;
+    const left = it.total - it.done;
+    return `<div class="page__head"><div><h1>Préparer ma semaine</h1><p>${esc(wpRangeLabel(week))}</p></div>
+        <div class="seg" role="group" aria-label="Semaine à préparer">
+          <button type="button" data-action="wp-week" data-week="${cur}" aria-pressed="${week === cur}">Cette semaine</button>
+          <button type="button" data-action="wp-week" data-week="${P.addDays(cur, 7)}" aria-pressed="${week === P.addDays(cur, 7)}">Semaine prochaine</button></div></div>
+      <section class="card wp-hero">
+        ${wpRing(it.pct)}
+        <div class="wp-hero__txt"><h2>${it.pct >= 100 ? "Votre semaine est prête" : it.pct >= 50 ? "Vous êtes bien avancé" : "Il reste de quoi faire"}</h2>
+          <p class="muted">${it.pct >= 100 ? "Tous les points sont validés. Bonne semaine sur les courts." : `${it.done} point${it.done > 1 ? "s" : ""} validé${it.done > 1 ? "s" : ""} sur ${it.total}. Il reste ${left} point${left > 1 ? "s" : ""} à faire.`}</p>
+          <span class="meter wp-meter--${wpTone(it.pct)}" aria-hidden="true"><i style="width:${it.pct}%"></i></span>
+          ${left ? `<div class="wp-next"><span class="wp-next__t">Prochaines étapes</span>${[...it.auto, ...it.manual, ...it.tasks].filter((i) => !i.done).slice(0, 3).map((i) => `<span class="wp-chip">${esc(i.label)}</span>`).join("")}</div>` : ""}
+          <p class="muted wp-hero__sub">${wb.length} séance${wb.length > 1 ? "s" : ""} prévue${wb.length > 1 ? "s" : ""} · ${booked ? (booked / 60).toLocaleString((window.PCW_I18N && PCW_I18N.locale) || "fr-FR", { maximumFractionDigits: 1 }) : "0"} h réservées</p></div>
+      </section>
+      <div class="wp-days" role="group" aria-label="Ma semaine jour par jour">${days}</div>
+      <div class="grid grid--main" style="margin-top:18px">
+        <div class="grid">
+          <section class="card"><h2>À vérifier <small>calculé à partir de votre espace</small></h2><div class="wp-list">${it.auto.map(autoRow).join("")}</div></section>
+          <section class="card"><h2>À préparer <small>à cocher</small></h2><div class="wp-list">${it.manual.map(manualRow).join("")}</div></section>
+          <section class="card"><h2>Mes tâches <small>${it.tasks.length ? `${it.tasks.filter((x) => x.done).length} sur ${it.tasks.length}` : "ajoutez les vôtres"}</small></h2>
+            ${it.tasks.length ? `<div class="wp-list">${it.tasks.map(taskRow).join("")}</div>` : `<div class="empty" style="padding:8px 0">Aucune tâche pour cette semaine.</div>`}
+            <form class="wp-add" data-wp-add><input type="text" id="wp-new" maxlength="120" placeholder="Ex. : appeler le club pour le stage de février" aria-label="Nouvelle tâche"><button type="submit" class="btn btn--dark" data-action="wp-task-add">Ajouter</button></form></section>
+        </div>
+        <div class="grid">
+          <section class="card"><h2>Objectif de la semaine</h2>
+            <p class="muted" style="margin:0 0 8px">${target ? `${wb.length} séance${wb.length > 1 ? "s" : ""} réservée${wb.length > 1 ? "s" : ""} sur ${target} visées.` : `Fixez un nombre de séances à viser${past4 ? ` (vos 4 dernières semaines : environ ${suggest} par semaine)` : ""}.`}</p>
+            ${target ? `<span class="meter wp-meter--${wpTone(Math.min(100, Math.round((wb.length / Math.max(1, target)) * 100)))}" aria-hidden="true"><i style="width:${Math.min(100, Math.round((wb.length / Math.max(1, target)) * 100))}%"></i></span>` : ""}
+            <div class="wp-add" style="margin-top:10px"><input type="number" id="wp-target" min="0" max="200" inputmode="numeric" value="${target != null ? target : ""}" placeholder="${suggest}" aria-label="Nombre de séances visées"><button type="button" class="btn" data-action="wp-target-save">Enregistrer</button></div>
+            <p class="muted" style="margin:10px 0 0;font-size:13px">Créneaux remplis : ${fill} % (${open ? (open / 60).toLocaleString((window.PCW_I18N && PCW_I18N.locale) || "fr-FR", { maximumFractionDigits: 1 }) : 0} h ouvertes).</p></section>
+          <section class="card"><h2>Élèves à relancer <small>${lapsed.length}</small></h2>
+            ${lapsed.length ? `<div class="rows">${lapsed.slice(0, 6).map(({ p, st }) => `<button type="button" class="row" style="grid-template-columns:minmax(0,1fr) auto" data-player="${p.id}">
+              <span class="row__main"><span class="row__title">${esc(fullName(p))}</span><span class="row__sub">Dernière séance le ${esc(P.fmtDate(st.last.starts_at, tz(), "short"))}${p.level ? " · " + esc(p.level) : ""}</span></span><span class="row__end">${pill("pending", "À relancer")}</span></button>`).join("")}</div>
+              ${lapsed.length > 6 ? `<a class="btn btn--sm" href="#joueurs" style="margin-top:10px">Voir tous les joueurs</a>` : ""}`
+              : `<div class="empty" style="padding:8px 0">Tous vos élèves ont une séance prévue ou récente.</div>`}</section>
+          <section class="card"><h2>Mon mémo</h2>
+            <label class="field"><span class="muted" style="font-size:13px">Idées, rappels, points à ne pas oublier</span><textarea id="wp-notes" rows="4" maxlength="2000" placeholder="Ex. : tester un nouvel exercice de bandeja avec le groupe du jeudi">${esc(w.notes || "")}</textarea></label>
+            <button type="button" class="btn btn--sm" data-action="wp-notes-save" style="margin-top:6px">Enregistrer le mémo</button></section>
+          ${w._local ? `<p class="muted" style="font-size:13px;margin:0">Cette semaine est enregistrée sur cet appareil uniquement.</p>` : ""}
+        </div>
+      </div>`;
+  }
+  AFTER.semaine = async () => {
+    const week = wpWeek();
+    if (!S.wp || !S.wp[week]) { await wpLoad(week); if (currentView() === "semaine" && wpWeek() === week) refreshSemaine(); return; }
+    const add = document.querySelector("[data-wp-add]");
+    if (add) add.addEventListener("submit", (e) => { e.preventDefault(); ACTIONS["wp-task-add"](); });
+  };
+  function refreshSemaine() {
+    const page = document.getElementById("page");
+    if (!page || currentView() !== "semaine") return;
+    const y = window.scrollY;
+    const note = page.querySelector(".demo-note");
+    page.innerHTML = (note ? note.outerHTML : "") + viewSemaine();
+    AFTER.semaine();
+    window.scrollTo(0, y);
   }
 
   // ======================================================== réservations ===
@@ -3663,7 +3859,7 @@
       title: "Plus",
       body: `<div class="sheet-menu">
         <span class="sheet-menu__group">Au quotidien</span>
-        <a href="#stages" data-navkey="stages">${icon("flag")} Stages</a><a href="#joueurs">${icon(VIEWS.joueurs.icon)} Joueurs</a>
+        <a href="#semaine">${icon("check")} Préparer ma semaine</a><a href="#stages" data-navkey="stages">${icon("flag")} Stages</a><a href="#joueurs">${icon(VIEWS.joueurs.icon)} Joueurs</a>
         <span class="sheet-menu__group">Mon activité</span>
         <a href="#statistiques">${icon("chart")} Statistiques</a><a href="#avis" data-navkey="avis">${icon("star")} Avis des élèves</a><a href="#facturer">${icon("receipt")} Facturer un client</a>
         <span class="sheet-menu__group">Ma vitrine</span>
@@ -3824,6 +4020,29 @@
     copy: (el) => copyText(document.getElementById(el.dataset.target).value),
     "copy-site": () => copyText(new URL(`../index.html?c=${encodeURIComponent(S.coach.slug)}`, location.href).href),
     "copy-booking-link": () => copyText(bookingUrl()),
+    // préparer ma semaine
+    "wp-week": (el) => { S.ui.wpWeek = el.dataset.week; render(); },
+    "wp-day": (el) => { S.ui.weekStart = P.mondayOf(el.dataset.day); location.hash = "agenda"; },
+    "wp-toggle": async (el) => { const week = wpWeek(), w = await wpLoad(week); w.done[el.dataset.key] = !w.done[el.dataset.key]; refreshSemaine(); await wpSave(week); },
+    "wp-task-add": async () => {
+      const inp = document.getElementById("wp-new"); const label = inp ? inp.value.trim() : "";
+      if (!label) return toast("Écrivez votre tâche.");
+      const week = wpWeek(), w = await wpLoad(week);
+      if (w.tasks.length >= 50) return toast("Maximum 50 tâches par semaine.");
+      w.tasks.push({ id: P.uuid(), label: label.slice(0, 120), done: false });
+      refreshSemaine(); await wpSave(week);
+      const n = document.getElementById("wp-new"); if (n) n.focus();
+    },
+    "wp-task-toggle": async (el) => { const week = wpWeek(), w = await wpLoad(week); const t = w.tasks.find((x) => x.id === el.dataset.id); if (!t) return; t.done = !t.done; refreshSemaine(); await wpSave(week); },
+    "wp-task-del": async (el) => { const week = wpWeek(), w = await wpLoad(week); w.tasks = w.tasks.filter((x) => x.id !== el.dataset.id); refreshSemaine(); await wpSave(week); },
+    "wp-target-save": async () => {
+      const v = document.getElementById("wp-target").value.trim();
+      const week = wpWeek(), w = await wpLoad(week);
+      const n = v === "" ? null : Math.round(Number(v));
+      if (n !== null && (!Number.isFinite(n) || n < 0 || n > 200)) return toast("Indiquez un nombre entre 0 et 200.");
+      w.target = n; refreshSemaine(); await wpSave(week); toast(n === null ? "Objectif retiré" : "Objectif enregistré");
+    },
+    "wp-notes-save": async () => { const week = wpWeek(), w = await wpLoad(week); w.notes = document.getElementById("wp-notes").value.trim().slice(0, 2000); await wpSave(week); toast("Mémo enregistré"); },
     // partage
     "share-tpl": (el) => { S.ui.shareTpl = el.dataset.tpl; S.ui.shareMsg = null; render(); },
     "share-native": async () => { try { await navigator.share({ title: `Réserver avec ${S.coach.display_name}`, text: shareText() }); } catch { /* annulé */ } },
