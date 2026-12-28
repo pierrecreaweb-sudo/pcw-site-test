@@ -121,6 +121,8 @@
 
       // ---- back-office
       myCoaches: async () => unwrap(await sb.rpc("my_coaches")) || [],
+      myPendingAgreements: async () => unwrap(await sb.rpc("my_pending_agreements")) || [],
+      acceptAgreement: async (coachId, docId) => unwrap(await sb.rpc("accept_agreement", { p_coach_id: coachId, p_document_id: docId })),
       isPlatformAdmin: async () => Boolean(unwrap(await sb.rpc("is_platform_admin"))),
       createCoach: async (body) => {
         const { data, error } = await sb.functions.invoke("create-coach", { body });
@@ -600,6 +602,8 @@
 
       // ---- back-office
       myCoaches: async () => delay(clone(db.coaches)),
+      myPendingAgreements: async () => delay([]),
+      acceptAgreement: async () => delay({ ok: true }),
       isPlatformAdmin: async () => delay(true),
       // ---- console PCW (démo)
       adminCoaches: () => demoAdminCoaches(),
